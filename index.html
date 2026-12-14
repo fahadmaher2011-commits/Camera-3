@@ -1,0 +1,618 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Camera</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js"></script>
+
+<style>
+*{box-sizing:border-box}
+html,body{
+ margin:0;width:100%;height:100%;
+ overflow:hidden;background:#100d17;
+ font-family:Arial,sans-serif;
+}
+#app{position:fixed;inset:0;background:#100d17}
+#camera,#screen{
+ position:absolute;inset:0;width:100%;height:100%;
+}
+#camera{display:none}
+#screen{object-fit:cover}
+#message{
+ position:absolute;inset:0;z-index:5;
+ display:grid;place-items:center;
+ text-align:center;padding:25px;
+ color:white;background:#100d17;
+}
+#controls{
+ position:absolute;z-index:3;
+ bottom:calc(25px + env(safe-area-inset-bottom));
+ left:0;right:0;
+ display:flex;flex-direction:column;
+ align-items:center;gap:32px;
+}
+#mode{
+ width:190px;height:48px;
+ position:relative;border-radius:40px;
+ background:#292032;
+ display:flex;align-items:center;
+ touch-action:pan-y;
+}
+#pill{
+ position:absolute;left:50%;top:4px;
+ transform:translateX(-50%);
+ width:90px;height:40px;
+ border-radius:30px;background:#9e65c9;
+}
+.word{
+ position:absolute;top:0;height:48px;
+ display:grid;place-items:center;
+ z-index:1;color:#cbbbd6;
+}
+#selected{
+ left:50%;width:90px;
+ transform:translateX(-50%);
+ color:white;font-size:17px;font-weight:bold;
+}
+#other{
+ left:calc(50% + 45px);
+ width:65px;font-size:15px;
+}
+#buttons{
+ direction:ltr;width:100%;
+ display:flex;align-items:center;
+ justify-content:center;gap:42px;
+}
+.round{
+ width:54px;height:54px;
+ border:0;border-radius:50%;
+ background:#30243b;color:white;
+ display:grid;place-items:center;
+}
+#shutter{
+ width:78px;height:78px;
+ border:6px solid white;border-radius:50%;
+ background:#a66bd0;
+ display:grid;place-items:center;
+}
+#shutter:after{
+ content:"";width:54px;height:54px;
+ border-radius:50%;background:#a66bd0;
+}
+#shutter.recording:after{
+ width:25px;height:25px;
+ border-radius:6px;background:white;
+}
+svg{width:27px;height:27px;stroke:currentColor;
+ fill:none;stroke-width:2;stroke-linecap:round;
+ stroke-linejoin:round}
+#thumb{padding:0;overflow:hidden}
+#thumb img,#thumb video{
+ width:100%;height:100%;object-fit:cover;
+ border-radius:50%;
+}
+#gallery{
+ display:none;position:absolute;inset:0;
+ z-index:8;background:#100d17;
+ overflow:auto;padding:20px;
+}
+#galleryTop{display:flex;justify-content:flex-end;margin-bottom:20px}
+#closeGallery,#closeViewer{
+ width:45px;height:45px;border:0;
+ border-radius:50%;background:#30243b;
+ color:white;font-size:25px;
+}
+#items{
+ display:grid;grid-template-columns:repeat(3,1fr);
+ gap:8px;
+}
+.mediaItem{
+ aspect-ratio:1;overflow:hidden;
+ border-radius:12px;background:#292032;
+}
+.mediaItem img,.mediaItem video{
+ width:100%;height:100%;object-fit:cover;
+}
+#viewer{
+ display:none;position:absolute;inset:0;
+ z-index:10;background:#000;
+ align-items:center;justify-content:center;
+}
+#viewerContent{
+ width:100%;height:100%;
+ display:flex;align-items:center;justify-content:center;
+}
+#viewerMedia{
+ max-width:100%;max-height:100%;
+ object-fit:contain;
+}
+#download,#closeViewer{
+ position:absolute;top:calc(20px + env(safe-area-inset-top));
+ z-index:2;
+}
+#download{
+ left:18px;width:48px;height:48px;
+ border-radius:50%;background:#30243b;
+ border:0;color:white;
+}
+#closeViewer{right:18px}
+</style>
+</head>
+
+<body>
+<div id="app">
+
+<video id="camera" autoplay muted playsinline></video>
+<canvas id="screen"></canvas>
+
+<div id="message">جاري تشغيل الكاميرا...</div>
+
+<div id="controls">
+ <div id="mode">
+  <div id="pill"></div>
+  <div class="word" id="selected">صورة</div>
+  <div class="word" id="other">فيديو</div>
+ </div>
+
+ <div id="buttons">
+  <button class="round" id="thumb" aria-label="المعرض"></button>
+
+  <button id="shutter" aria-label="التصوير"></button>
+
+  <button class="round" id="flip" aria-label="قلب الكاميرا">
+   <svg viewBox="0 0 24 24">
+    <path d="M20 7v5h-5M4 17v-5h5"/>
+    <path d="M5.6 9A7 7 0 0 1 18 6l2 6M4 12l2 6a7 7 0 0 0 12.4-3"/>
+   </svg>
+  </button>
+ </div>
+</div>
+
+<div id="gallery">
+ <div id="galleryTop">
+  <button id="closeGallery">×</button>
+ </div>
+ <div id="items"></div>
+</div>
+
+<div id="viewer">
+ <button id="download" aria-label="تنزيل">
+  <svg viewBox="0 0 24 24">
+   <path d="M12 3v12m-5-5 5 5 5-5M5 20h14"/>
+  </svg>
+ </button>
+ <button id="closeViewer">×</button>
+ <div id="viewerContent"></div>
+</div>
+
+</div>
+
+<script>
+const camera=document.getElementById('camera');
+const canvas=document.getElementById('screen');
+const ctx=canvas.getContext('2d',{willReadFrequently:true});
+const message=document.getElementById('message');
+const shutter=document.getElementById('shutter');
+
+let facing='user';
+let mode='photo';
+let stream=null;
+let segmenter=null;
+let recorder=null;
+let recording=false;
+let chunks=[];
+let db=null;
+let latest=null;
+let currentItem=null;
+let processing=false;
+let animationId=null;
+
+const maskCanvas=document.createElement('canvas');
+const maskCtx=maskCanvas.getContext('2d',{willReadFrequently:true});
+const personCanvas=document.createElement('canvas');
+const personCtx=personCanvas.getContext('2d');
+
+function setSize(){
+ const w=camera.videoWidth||720;
+ const h=camera.videoHeight||1280;
+ canvas.width=w;
+ canvas.height=h;
+ maskCanvas.width=w;
+ maskCanvas.height=h;
+ personCanvas.width=w;
+ personCanvas.height=h;
+}
+
+function drawCover(target,image,w,h,mirror=false){
+ const iw=image.videoWidth||image.width;
+ const ih=image.videoHeight||image.height;
+ if(!iw||!ih)return;
+
+ const scale=Math.max(w/iw,h/ih);
+ const sw=w/scale;
+ const sh=h/scale;
+ const sx=(iw-sw)/2;
+ const sy=(ih-sh)/2;
+
+ target.save();
+ if(mirror){
+  target.translate(w,0);
+  target.scale(-1,1);
+ }
+ target.drawImage(image,sx,sy,sw,sh,0,0,w,h);
+ target.restore();
+}
+
+function makeAlphaMask(image){
+ maskCtx.clearRect(0,0,canvas.width,canvas.height);
+ drawCover(maskCtx,image,canvas.width,canvas.height,false);
+
+ const frame=maskCtx.getImageData(0,0,canvas.width,canvas.height);
+ const pixels=frame.data;
+
+ for(let i=0;i<pixels.length;i+=4){
+  const value=pixels[i];
+  pixels[i]=0;
+  pixels[i+1]=0;
+  pixels[i+2]=0;
+  pixels[i+3]=value;
+ }
+ maskCtx.putImageData(frame,0,0);
+}
+
+function drawResult(results){
+ const w=canvas.width;
+ const h=canvas.height;
+
+ ctx.clearRect(0,0,w,h);
+
+ // الخلفية الحقيقية
+ drawCover(ctx,results.image,w,h,facing==='user');
+
+ // استخراج قناع الشخص
+ makeAlphaMask(results.segmentationMask);
+
+ // تحويل الشخص إلى ظل أسود
+ personCtx.clearRect(0,0,w,h);
+ personCtx.fillStyle='#000';
+ personCtx.fillRect(0,0,w,h);
+ personCtx.globalCompositeOperation='destination-in';
+ personCtx.drawImage(maskCanvas,0,0,w,h);
+ personCtx.globalCompositeOperation='source-over';
+
+ // تركيب الظل على الخلفية
+ ctx.save();
+ if(facing==='user'){
+  ctx.translate(w,0);
+  ctx.scale(-1,1);
+ }
+ ctx.drawImage(personCanvas,0,0,w,h);
+ ctx.restore();
+}
+
+async function processFrame(){
+ if(!stream)return;
+
+ if(!processing&&camera.readyState>=2&&segmenter){
+  processing=true;
+  try{
+   await segmenter.send({image:camera});
+  }catch(e){}
+  processing=false;
+ }
+ animationId=requestAnimationFrame(processFrame);
+}
+
+async function startCamera(){
+ try{
+  if(!navigator.mediaDevices?.getUserMedia){
+   throw new Error('secure');
+  }
+
+  if(animationId)cancelAnimationFrame(animationId);
+
+  if(stream){
+   stream.getTracks().forEach(track=>track.stop());
+  }
+
+  stream=await navigator.mediaDevices.getUserMedia({
+   audio:false,
+   video:{
+    facingMode:facing,
+    width:{ideal:1280},
+    height:{ideal:720}
+   }
+  });
+
+  camera.srcObject=stream;
+  await camera.play();
+
+  setSize();
+
+  if(!segmenter){
+   segmenter=new SelfieSegmentation({
+    locateFile:file=>
+     'https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/'+file
+   });
+
+   // موديل الشخص العام، وليس موديل الوضع الأفقي
+   segmenter.setOptions({
+    modelSelection:0
+   });
+
+   segmenter.onResults(drawResult);
+  }
+
+  message.style.display='none';
+  processFrame();
+
+ }catch(error){
+  message.style.display='grid';
+  message.textContent=
+   error.message==='secure'
+   ?'افتحي الموقع من رابط HTTPS لتشغيل الكاميرا'
+   :'تعذر تشغيل الكاميرا. تأكدي من السماح بإذن الكاميرا.';
+ }
+}
+
+// قاعدة البيانات
+function openDB(){
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open('ShadowCamMedia',1);
+
+  request.onupgradeneeded=()=>{
+   const database=request.result;
+   if(!database.objectStoreNames.contains('media')){
+    database.createObjectStore('media',{
+     keyPath:'id',
+     autoIncrement:true
+    });
+   }
+  };
+
+  request.onsuccess=()=>{
+   db=request.result;
+   resolve();
+  };
+
+  request.onerror=()=>reject(request.error);
+ });
+}
+
+function saveMedia(blob,type){
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('media','readwrite');
+  const request=tx.objectStore('media').add({
+   blob:blob,
+   type:type,
+   date:Date.now()
+  });
+
+  request.onsuccess=()=>resolve(request.result);
+  request.onerror=()=>reject(request.error);
+ });
+}
+
+function getAll(){
+ return new Promise((resolve,reject)=>{
+  const request=db.transaction('media')
+   .objectStore('media').getAll();
+
+  request.onsuccess=>{};
+  request.onsuccess=()=>resolve(request.result.reverse());
+  request.onerror=()=>reject(request.error);
+ });
+}
+
+function showThumb(item){
+ const thumb=document.getElementById('thumb');
+ thumb.innerHTML='';
+ if(!item)return;
+
+ const url=URL.createObjectURL(item.blob);
+
+ if(item.type==='video'){
+  const v=document.createElement('video');
+  v.src=url;
+  v.muted=true;
+  v.playsInline=true;
+  thumb.appendChild(v);
+ }else{
+  const img=document.createElement('img');
+  img.src=url;
+  thumb.appendChild(img);
+ }
+}
+
+async function refreshGallery(){
+ const items=await getAll();
+ latest=items[0]||null;
+ showThumb(latest);
+}
+
+function setMode(next){
+ mode=next;
+ document.getElementById('selected').textContent=
+  next==='photo'?'صورة':'فيديو';
+ document.getElementById('other').textContent=
+  next==='photo'?'فيديو':'صورة';
+}
+
+// السحب بين الصورة والفيديو
+let startX=0;
+const modeArea=document.getElementById('mode');
+
+modeArea.addEventListener('touchstart',e=>{
+ startX=e.touches[0].clientX;
+},{passive:true});
+
+modeArea.addEventListener('touchend',e=>{
+ const dx=e.changedTouches[0].clientX-startX;
+ if(Math.abs(dx)>25){
+  setMode(dx<0?'video':'photo');
+ }
+},{passive:true});
+
+// التصوير
+shutter.onclick=()=>{
+ if(!stream)return;
+
+ if(mode==='photo'){
+  canvas.toBlob(async blob=>{
+   if(!blob)return;
+   try{
+    await saveMedia(blob,'photo');
+    await refreshGallery();
+   }catch(e){
+    alert('تعذر حفظ الصورة');
+   }
+  },'image/jpeg',0.96);
+
+ }else{
+  if(!recording){
+   try{
+    const output=canvas.captureStream(30);
+
+    const mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+     ?'video/webm;codecs=vp9'
+     :'video/webm';
+
+    recorder=new MediaRecorder(output,{mimeType:mime});
+    chunks=[];
+
+    recorder.ondataavailable=e=>{
+     if(e.data.size)chunks.push(e.data);
+    };
+
+    recorder.onstop=async()=>{
+     const blob=new Blob(chunks,{type:'video/webm'});
+     try{
+      await saveMedia(blob,'video');
+      await refreshGallery();
+     }catch(e){
+      alert('تعذر حفظ الفيديو');
+     }
+     output.getTracks().forEach(t=>t.stop());
+    };
+
+    recorder.start();
+    recording=true;
+    shutter.classList.add('recording');
+
+   }catch(e){
+    alert('تعذر بدء تسجيل الفيديو');
+   }
+
+  }else{
+   recorder.stop();
+   recording=false;
+   shutter.classList.remove('recording');
+  }
+ }
+};
+
+// قلب الكاميرا
+document.getElementById('flip').onclick=async()=>{
+ facing=facing==='user'?'environment':'user';
+ await startCamera();
+};
+
+// فتح المعرض
+document.getElementById('thumb').onclick=async()=>{
+ const gallery=document.getElementById('gallery');
+ const itemsArea=document.getElementById('items');
+
+ const items=await getAll();
+ itemsArea.innerHTML='';
+
+ items.forEach(item=>{
+  const url=URL.createObjectURL(item.blob);
+  const box=document.createElement('div');
+  box.className='mediaItem';
+
+  const media=item.type==='video'
+   ?document.createElement('video')
+   :document.createElement('img');
+
+  media.src=url;
+
+  if(item.type==='video'){
+   media.muted=true;
+   media.playsInline=true;
+  }
+
+  box.appendChild(media);
+  box.onclick=()=>openViewer(item);
+  itemsArea.appendChild(box);
+ });
+
+ gallery.style.display='block';
+};
+
+document.getElementById('closeGallery').onclick=()=>{
+ document.getElementById('gallery').style.display='none';
+};
+
+// عرض الصورة أو الفيديو
+function openViewer(item){
+ currentItem=item;
+
+ const area=document.getElementById('viewerContent');
+ area.innerHTML='';
+
+ const url=URL.createObjectURL(item.blob);
+
+ const media=item.type==='video'
+  ?document.createElement('video')
+  :document.createElement('img');
+
+ media.id='viewerMedia';
+ media.src=url;
+
+ if(item.type==='video'){
+  media.controls=true;
+  media.autoplay=true;
+  media.playsInline=true;
+ }
+
+ area.appendChild(media);
+ document.getElementById('viewer').style.display='flex';
+}
+
+document.getElementById('closeViewer').onclick=()=>{
+ document.getElementById('viewer').style.display='none';
+ document.getElementById('viewerContent').innerHTML='';
+};
+
+// تنزيل الملف
+document.getElementById('download').onclick=()=>{
+ if(!currentItem)return;
+
+ const url=URL.createObjectURL(currentItem.blob);
+ const link=document.createElement('a');
+
+ link.href=url;
+ link.download=currentItem.type==='video'
+  ?'shadow-video.webm'
+  :'shadow-photo.jpg';
+
+ link.click();
+
+ setTimeout(()=>URL.revokeObjectURL(url),3000);
+};
+
+// التشغيل التلقائي وطلب إذن الكاميرا
+(async()=>{
+ try{
+  await openDB();
+  await refreshGallery();
+ }catch(e){}
+
+ startCamera();
+})();
+</script>
+</body>
+</html>
